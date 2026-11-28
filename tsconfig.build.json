@@ -1,5 +1,5 @@
 {
-  "extends": "../../packages/config/tsconfig/node.json",
+  "extends": "./tsconfig.base.json",
   "compilerOptions": {
     "declaration": true,
     "emitDeclarationOnly": true,
@@ -8,5 +8,6 @@
     "rootDir": "src",
     "types": []
   },
-  "include": ["src/index.ts"]
+  "include": ["src/index.ts"],
+  "exclude": ["src/**/*.test.ts"]
 }

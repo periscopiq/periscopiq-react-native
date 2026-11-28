@@ -1,32 +1,24 @@
-import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
-import { createRequire } from "node:module";
+import { rmSync } from "node:fs";
 import { fileURLToPath } from "node:url";
+import { build } from "esbuild";
+import { execFileSync } from "node:child_process";
 
-mkdirSync(new URL("./dist/", import.meta.url), { recursive: true });
+const root = fileURLToPath(new URL("./", import.meta.url));
+rmSync(new URL("./dist/", import.meta.url), { recursive: true, force: true });
 
-const repoRoot = fileURLToPath(new URL("../../", import.meta.url));
-const requireFromWebSdk = createRequire(
-  new URL("../../packages/sdk-web/package.json", import.meta.url),
-);
-const { build } = requireFromWebSdk("esbuild");
-
-execFileSync("pnpm", ["--filter", "@periscopiq/sdk-core", "build"], {
-  cwd: repoRoot,
-  stdio: "inherit",
-});
-
+// The vendored protocol core (src/vendor) is bundled into dist/index.js, so the
+// published package has no runtime dependencies.
 await build({
-  entryPoints: [new URL("./src/index.ts", import.meta.url).pathname],
+  entryPoints: [fileURLToPath(new URL("./src/index.ts", import.meta.url))],
   bundle: true,
   format: "esm",
   platform: "neutral",
   target: ["es2020"],
   legalComments: "none",
-  outfile: new URL("./dist/index.js", import.meta.url).pathname,
+  outfile: fileURLToPath(new URL("./dist/index.js", import.meta.url)),
 });
 
-execFileSync("pnpm", ["exec", "tsc", "-p", "sdks/react-native/tsconfig.build.json"], {
-  cwd: repoRoot,
+execFileSync(process.execPath, [fileURLToPath(import.meta.resolve("typescript/bin/tsc")), "-p", "tsconfig.build.json"], {
+  cwd: root,
   stdio: "inherit",
 });

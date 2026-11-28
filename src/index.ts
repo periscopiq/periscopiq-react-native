@@ -5,7 +5,7 @@ import {
   isValidParams,
   MAX_EVENTS_PER_BATCH,
   sendBatch,
-} from "../../../packages/shared-sdk-core/dist/index.js";
+} from "./vendor/sdk-core";
 
 export const VERSION = "0.1.0" as const;
 
