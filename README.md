@@ -72,8 +72,7 @@ values. Never send personal data, free text, URLs or identifiers. `optOut()` / `
 the running process only — the app is responsible for persisting the user's choice.
 
 [`AGENTS.md`](AGENTS.md) contains the full integration guide (options, naming rules, forbidden data,
-Live Tail verification). It is generated from the PeriscopIQ monorepo; specification documents it
-links to are not yet publicly available.
+Live Tail verification). Specification documents are at https://docs.periscopiq.com.
 
 Documentation: https://docs.periscopiq.com
 
