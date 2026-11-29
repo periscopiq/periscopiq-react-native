@@ -20,6 +20,7 @@ describe("SDK protocol core", () => {
     expect(isValidNumber(1.25)).toBe(true);
     expect(isValidParams({ source: "email", enabled: true, ratio: 0.5 })).toBe(true);
     expect(isValidParams({ value: 2 ** 24 })).toBe(false);
+    expect(isValidParams({ [Symbol("unserialized")]: "value" })).toBe(false);
   });
 
   it("fits batches using UTF-8 bytes and the event cap", () => {
@@ -90,5 +91,88 @@ describe("SDK protocol core", () => {
       }),
     ).resolves.toBe("unauthorized");
     expect(unauthorized).toHaveBeenCalledOnce();
+  });
+
+  it("aborts a transport that never settles and retries within the attempt limit", async () => {
+    vi.useFakeTimers();
+    const signals: Array<AbortSignal | undefined> = [];
+    let attempts = 0;
+    const sending = sendBatch({
+      url: "https://ingest.example.test/v1/ingest",
+      apiKey: "key",
+      idempotencyKey: "same-key",
+      body: "{}",
+      transport: ({ init }) => {
+        attempts += 1;
+        signals.push(init.signal);
+        return attempts === 1
+          ? new Promise(() => {})
+          : Promise.resolve({ status: 202, headers: new Headers() });
+      },
+      wait: () => Promise.resolve(),
+      random: () => 0,
+    });
+
+    await vi.advanceTimersByTimeAsync(10_000);
+    await expect(sending).resolves.toBe("accepted");
+    expect(attempts).toBe(2);
+    expect(signals[0]?.aborted).toBe(true);
+    vi.useRealTimers();
+  });
+
+  it("cancels an in-flight batch when its caller aborts", async () => {
+    const cancellation = new AbortController();
+    let requestSignal: AbortSignal | undefined;
+    const sending = sendBatch({
+      url: "https://ingest.example.test/v1/ingest",
+      apiKey: "key",
+      idempotencyKey: "same-key",
+      body: "{}",
+      transport: ({ init }) => {
+        requestSignal = init.signal;
+        return new Promise(() => {});
+      },
+      signal: cancellation.signal,
+    });
+
+    await Promise.resolve();
+    cancellation.abort();
+    await expect(sending).resolves.toBe("cancelled");
+    expect(requestSignal?.aborted).toBe(true);
+  });
+
+  it("drops a rate-limited batch instead of waiting beyond the retry bound", async () => {
+    const transport = vi.fn(() =>
+      Promise.resolve({
+        status: 429,
+        headers: new Headers({ "retry-after": "31" }),
+      }),
+    );
+
+    await expect(
+      sendBatch({
+        url: "https://ingest.example.test/v1/ingest",
+        apiKey: "key",
+        idempotencyKey: "same-key",
+        body: "{}",
+        transport,
+      }),
+    ).resolves.toBe("dropped");
+    expect(transport).toHaveBeenCalledOnce();
+  });
+
+  it("contains retry-policy failures instead of rejecting flush", async () => {
+    await expect(
+      sendBatch({
+        url: "https://ingest.example.test/v1/ingest",
+        apiKey: "key",
+        idempotencyKey: "same-key",
+        body: "{}",
+        transport: () => Promise.resolve({ status: 503, headers: new Headers() }),
+        random: () => {
+          throw new Error("test failure");
+        },
+      }),
+    ).resolves.toBe("dropped");
   });
 });

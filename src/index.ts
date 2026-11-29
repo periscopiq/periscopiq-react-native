@@ -45,7 +45,7 @@ type Context = {
   osMajor: number;
   deviceClass: DeviceClass;
   appVersion: string;
-  locale: string;
+  locale?: string;
 };
 
 type AutomaticEvents = {
@@ -61,6 +61,7 @@ type TransportRequest = {
     headers: Record<string, string>;
     body: string;
     keepalive: true;
+    signal?: AbortSignal;
   };
 };
 type TransportResponse = { status: number; headers: { get(name: string): string | null } };
@@ -87,9 +88,10 @@ export type ReactNativeOptions = {
 type ActiveOptions = Required<
   Pick<
     ReactNativeOptions,
-    "appId" | "ingestKey" | "appVersion" | "platform" | "osMajor" | "deviceClass" | "locale"
+    "appId" | "ingestKey" | "appVersion" | "platform" | "osMajor" | "deviceClass"
   >
 > &
+  Pick<ReactNativeOptions, "locale"> &
   Required<
     Pick<ReactNativeOptions, "endpoint" | "environment" | "batchSize" | "flushIntervalSeconds">
   > &
@@ -139,23 +141,29 @@ const ALLOWED_OPTIONS = new Set([
 const INFO_VALUE = /^[a-z0-9][a-z0-9_.-]{0,31}$/;
 const UNIT = /^[a-z][a-z0-9_]{0,15}$/;
 
-function normalizeLocale(value: unknown): string {
-  if (typeof value !== "string") return "und";
-  const [language, ...subtags] = value.replace(/_/g, "-").split("-");
+function normalizeLocale(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  let normalized = value.replace(/_/g, "-");
+  if (typeof Intl !== "undefined" && typeof Intl.getCanonicalLocales === "function") {
+    try {
+      normalized = Intl.getCanonicalLocales(normalized)[0] ?? normalized;
+    } catch {
+      return undefined;
+    }
+  }
+  const [language, ...subtags] = normalized.split("-");
   if (
     language === undefined ||
     !/^[a-z]{2,3}$/i.test(language) ||
     subtags.some((subtag) => !/^[a-z0-9]{1,8}$/i.test(subtag))
   ) {
-    return "und";
+    return undefined;
   }
   const extensionIndex = subtags.findIndex((subtag) => subtag.length === 1);
   const region = subtags
     .slice(0, extensionIndex === -1 ? undefined : extensionIndex)
     .find((subtag) => /^[a-z]{2}$/i.test(subtag));
-  return region === undefined
-    ? language.toLowerCase()
-    : `${language.toLowerCase()}-${region.toUpperCase()}`;
+  return region === undefined ? undefined : `${language.toLowerCase()}-${region.toUpperCase()}`;
 }
 
 function nativeLocaleCandidates(): unknown[] {
@@ -190,7 +198,7 @@ function nativeLocaleCandidates(): unknown[] {
   ];
 }
 
-function deviceLocale(): string {
+function deviceLocale(): string | undefined {
   let intlLocale: unknown;
   try {
     intlLocale =
@@ -201,29 +209,30 @@ function deviceLocale(): string {
     intlLocale = undefined;
   }
 
-  let languageOnly: string | undefined;
   for (const candidate of [intlLocale]) {
     const locale = normalizeLocale(candidate);
-    if (locale.includes("-")) return locale;
-    if (locale !== "und" && languageOnly === undefined) languageOnly = locale;
+    if (locale?.includes("-")) return locale;
   }
   for (const candidate of nativeLocaleCandidates()) {
     const locale = normalizeLocale(candidate);
-    if (locale.includes("-")) return locale;
-    if (locale !== "und" && languageOnly === undefined) languageOnly = locale;
+    if (locale?.includes("-")) return locale;
   }
-  return languageOnly ?? "und";
+  return undefined;
 }
 
 function assertOptions(options: ReactNativeOptions): ActiveOptions {
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw new TypeError("invalid configure options");
   }
-  if (Object.keys(options).some((key) => !ALLOWED_OPTIONS.has(key))) {
+  if (Reflect.ownKeys(options).some((key) => typeof key !== "string" || !ALLOWED_OPTIONS.has(key))) {
     throw new TypeError("unknown configure option");
   }
-  if (!APP_ID.test(options.appId)) throw new TypeError("invalid appId");
-  if (!APP_VERSION.test(options.appVersion)) throw new TypeError("invalid appVersion");
+  if (typeof options.appId !== "string" || !APP_ID.test(options.appId)) {
+    throw new TypeError("invalid appId");
+  }
+  if (typeof options.appVersion !== "string" || !APP_VERSION.test(options.appVersion)) {
+    throw new TypeError("invalid appVersion");
+  }
   if (!["ios", "android"].includes(options.platform)) throw new TypeError("invalid platform");
   if (!Number.isSafeInteger(options.osMajor) || options.osMajor < 0 || options.osMajor > 999) {
     throw new TypeError("invalid osMajor");
@@ -247,9 +256,25 @@ function assertOptions(options: ReactNativeOptions): ActiveOptions {
     throw new TypeError("invalid testMode");
   }
   const endpoint = options.endpoint ?? "https://ingest.periscopiq.com/v1/ingest";
+  if (typeof endpoint !== "string") throw new TypeError("invalid endpoint");
   const endpointUrl = new URL(endpoint);
-  if (endpointUrl.protocol !== "https:" || endpointUrl.username || endpointUrl.password) {
+  if (
+    endpointUrl.protocol !== "https:" ||
+    endpointUrl.username ||
+    endpointUrl.password ||
+    endpointUrl.search ||
+    endpointUrl.hash
+  ) {
     throw new TypeError("invalid endpoint");
+  }
+  if (options.transport !== undefined && typeof options.transport !== "function") {
+    throw new TypeError("invalid transport");
+  }
+  if (options.wait !== undefined && typeof options.wait !== "function") {
+    throw new TypeError("invalid wait");
+  }
+  if (options.random !== undefined && typeof options.random !== "function") {
+    throw new TypeError("invalid random");
   }
   const batchSize = options.batchSize ?? 25;
   const flushIntervalSeconds = options.flushIntervalSeconds ?? 30;
@@ -267,17 +292,18 @@ function assertOptions(options: ReactNativeOptions): ActiveOptions {
     options.automaticEvents !== undefined &&
     (options.automaticEvents === null ||
       typeof options.automaticEvents !== "object" ||
-      Object.keys(options.automaticEvents).some(
+      Reflect.ownKeys(options.automaticEvents).some(
         (key) =>
+          typeof key !== "string" ||
           !["launch", "foreground", "firstLaunchOfVersion", "update"].includes(key) ||
           typeof options.automaticEvents?.[key as keyof AutomaticEvents] !== "boolean",
       ))
   ) {
     throw new TypeError("invalid automaticEvents");
   }
-  return {
+  const locale = options.locale === undefined ? deviceLocale() : normalizeLocale(options.locale);
+  const activeOptions: ActiveOptions = {
     ...options,
-    locale: options.locale === undefined ? deviceLocale() : normalizeLocale(options.locale),
     endpoint,
     environment: options.environment ?? "production",
     batchSize,
@@ -286,6 +312,9 @@ function assertOptions(options: ReactNativeOptions): ActiveOptions {
     testMode: options.testMode ?? false,
     automaticEvents: options.automaticEvents ?? {},
   };
+  if (locale === undefined) delete activeOptions.locale;
+  else activeOptions.locale = locale;
+  return activeOptions;
 }
 
 function minuteTimestamp(timestamp = Date.now()): number {
@@ -338,13 +367,17 @@ function viewsBucket(views: number): ViewsBucket {
 }
 
 function isOptions(value: unknown, allowed: readonly string[]): value is EventOptions {
-  return (
-    value === undefined ||
-    (value !== null &&
-      typeof value === "object" &&
-      !Array.isArray(value) &&
-      Object.keys(value).every((key) => allowed.includes(key)))
-  );
+  try {
+    return (
+      value === undefined ||
+      (value !== null &&
+        typeof value === "object" &&
+        !Array.isArray(value) &&
+      Reflect.ownKeys(value).every((key) => typeof key === "string" && allowed.includes(key)))
+    );
+  } catch {
+    return false;
+  }
 }
 
 export class ReactNativeAnalytics {
@@ -355,10 +388,12 @@ export class ReactNativeAnalytics {
   private optedOut = false;
   private stopped = false;
   private flushPromise: Promise<void> | undefined;
+  private flushController: AbortController | undefined;
   private interval: ReturnType<typeof setInterval>;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
   private session: Session | undefined;
   private readonly assignments = new Map<string, string>();
+  private readonly appStateSubscriptions = new Set<() => void>();
 
   constructor(options: ReactNativeOptions) {
     this.config = assertOptions(options);
@@ -367,7 +402,7 @@ export class ReactNativeAnalytics {
       osMajor: this.config.osMajor,
       deviceClass: this.config.deviceClass,
       appVersion: this.config.appVersion,
-      locale: this.config.locale,
+      ...(this.config.locale === undefined ? {} : { locale: this.config.locale }),
     };
     this.beginSession();
     if (this.config.automaticEvents?.launch !== false) {
@@ -396,7 +431,10 @@ export class ReactNativeAnalytics {
       this.diagnostic("bad event options");
       return;
     }
-    if (options?.unit !== undefined && !UNIT.test(options.unit)) {
+    if (
+      options?.unit !== undefined &&
+      (typeof options.unit !== "string" || !UNIT.test(options.unit))
+    ) {
       this.diagnostic("bad unit");
       return;
     }
@@ -412,7 +450,7 @@ export class ReactNativeAnalytics {
       this.diagnostic("bad info");
       return;
     }
-    if (typeof value !== "boolean" && !INFO_VALUE.test(value)) {
+    if (typeof value !== "boolean" && (typeof value !== "string" || !INFO_VALUE.test(value))) {
       this.diagnostic("bad info value");
       return;
     }
@@ -426,29 +464,87 @@ export class ReactNativeAnalytics {
     this.touchSession();
   }
 
-  variant(experimentKey: string, variants: readonly { name: string; weight: number }[]): string {
-    if (!isValidEventName(experimentKey) || variants.length < 2 || variants.length > 10) {
-      throw new TypeError("invalid experiment");
+  variant(
+    experimentKey: string,
+    variants: readonly { name: string; weight: number }[],
+  ): string | undefined {
+    const variantsInput: unknown = variants;
+    if (!isValidEventName(experimentKey)) {
+      this.diagnostic("invalid experiment");
+      return undefined;
     }
-    const total = variants.reduce((sum, item) => sum + item.weight, 0);
-    if (
-      new Set(variants.map(({ name }) => name)).size !== variants.length ||
-      variants.some(
-        ({ name, weight }) => !isValidEventName(name) || !Number.isFinite(weight) || weight <= 0,
-      ) ||
-      !Number.isFinite(total)
-    ) {
-      throw new TypeError("invalid variants");
+    let variantItems: unknown[];
+    try {
+      if (!Array.isArray(variantsInput)) {
+        this.diagnostic("invalid experiment");
+        return undefined;
+      }
+      variantItems = Array.from(variantsInput as readonly unknown[]);
+    } catch {
+      this.diagnostic("invalid experiment");
+      return undefined;
+    }
+    if (variantItems.length < 2 || variantItems.length > 10) {
+      this.diagnostic("invalid experiment");
+      return undefined;
+    }
+    const validVariants: Array<{ name: string; weight: number }> = [];
+    let total = 0;
+    const names = new Set<string>();
+    for (const candidate of variantItems) {
+      if (candidate === null || typeof candidate !== "object" || Array.isArray(candidate)) {
+        this.diagnostic("invalid variants");
+        return undefined;
+      }
+      let name: unknown;
+      let weight: unknown;
+      try {
+        const record = candidate as Record<string, unknown>;
+        name = record.name;
+        weight = record.weight;
+      } catch {
+        this.diagnostic("invalid variants");
+        return undefined;
+      }
+      if (
+        typeof name !== "string" ||
+        !isValidEventName(name) ||
+        typeof weight !== "number" ||
+        !Number.isFinite(weight) ||
+        weight <= 0 ||
+        names.has(name)
+      ) {
+        this.diagnostic("invalid variants");
+        return undefined;
+      }
+      names.add(name);
+      total += weight;
+      validVariants.push({ name, weight });
+    }
+    if (!Number.isFinite(total)) {
+      this.diagnostic("invalid variants");
+      return undefined;
     }
     const assigned = this.assignments.get(experimentKey);
     if (assigned !== undefined) return assigned;
-    const selected = (this.config.random ?? Math.random)() * total;
+    let sample: number;
+    try {
+      sample = (this.config.random ?? Math.random)();
+    } catch {
+      this.diagnostic("variant assignment failed");
+      return undefined;
+    }
+    if (!Number.isFinite(sample) || sample < 0) {
+      this.diagnostic("variant assignment failed");
+      return undefined;
+    }
+    const selected = Math.min(sample, 1 - Number.EPSILON) * total;
     let cumulative = 0;
     const chosen =
-      variants.find(({ weight }) => {
+      validVariants.find(({ weight }) => {
         cumulative += weight;
         return selected < cumulative;
-      })?.name ?? variants[variants.length - 1]!.name;
+      })?.name ?? validVariants[validVariants.length - 1]!.name;
     this.assignments.set(experimentKey, chosen);
     this.event("experiment.exposure", {
       params: { experiment: experimentKey, variant: chosen },
@@ -458,15 +554,23 @@ export class ReactNativeAnalytics {
 
   flush(): Promise<void> {
     if (this.flushPromise !== undefined) return this.flushPromise;
-    const operation = this.flushBatches();
+    const controller = typeof AbortController === "undefined" ? undefined : new AbortController();
+    this.flushController = controller;
+    const operation = this.flushBatches(controller?.signal);
     const tracked = operation.finally(() => {
-      if (this.flushPromise === tracked) this.flushPromise = undefined;
+      if (this.flushPromise === tracked) {
+        this.flushPromise = undefined;
+        this.flushController = undefined;
+        if (!this.config.debug && !this.optedOut && !this.stopped && this.events.length > 0) {
+          void this.flush();
+        }
+      }
     });
     this.flushPromise = tracked;
     return tracked;
   }
 
-  private async flushBatches(): Promise<void> {
+  private async flushBatches(signal?: AbortSignal): Promise<void> {
     while (!this.config.debug && !this.optedOut && !this.stopped) {
       if (this.events.length === 0 && this.pendingBatch === undefined) return;
       if (this.pendingBatch === undefined) {
@@ -492,7 +596,12 @@ export class ReactNativeAnalytics {
         ...(this.config.wait === undefined ? {} : { wait: this.config.wait }),
         ...(this.config.random === undefined ? {} : { random: this.config.random }),
         shouldContinue: () => this.pendingBatch === batch && !this.optedOut && !this.stopped,
+        ...(signal === undefined ? {} : { signal }),
       });
+      if (result === "cancelled") {
+        if (this.pendingBatch === batch) this.pendingBatch = undefined;
+        return;
+      }
       if (result === "accepted") this.pendingBatch = undefined;
       if (result === "unauthorized") {
         this.stopped = true;
@@ -507,6 +616,7 @@ export class ReactNativeAnalytics {
 
   optOut(): void {
     this.optedOut = true;
+    this.flushController?.abort();
     this.events = [];
     this.pendingBatch = undefined;
     this.clearSession();
@@ -517,31 +627,46 @@ export class ReactNativeAnalytics {
   }
 
   onProcessForeground(): void {
+    if (!this.isCollecting()) return;
     if (this.session !== undefined) return;
     this.beginSession();
     if (this.config.automaticEvents?.foreground !== false) this.enqueueLifecycle("app.foreground");
   }
 
   onProcessBackground(): void {
+    if (this.stopped) return;
     this.endSession();
     void this.flush();
   }
 
   observeAppState(appState: AppStateSource): () => void {
+    if (this.stopped) return () => {};
     const onChange = (state: string) => {
       if (state === "active") this.onProcessForeground();
       else if (state === "background") this.onProcessBackground();
     };
     const subscription = appState.addEventListener("change", onChange);
     if (appState.currentState === "active") this.onProcessForeground();
-    return typeof subscription === "function" ? subscription : () => subscription.remove();
+    let active = true;
+    const unsubscribe = () => {
+      if (!active) return;
+      active = false;
+      this.appStateSubscriptions.delete(unsubscribe);
+      if (typeof subscription === "function") subscription();
+      else subscription.remove();
+    };
+    this.appStateSubscriptions.add(unsubscribe);
+    return unsubscribe;
   }
 
   close(): void {
+    this.stopped = true;
+    this.flushController?.abort();
     clearInterval(this.interval);
-    if (this.idleTimer !== undefined) clearTimeout(this.idleTimer);
-    this.idleTimer = undefined;
-    this.session = undefined;
+    for (const unsubscribe of this.appStateSubscriptions) unsubscribe();
+    this.events = [];
+    this.pendingBatch = undefined;
+    this.clearSession();
   }
 
   private enqueue(
@@ -564,6 +689,17 @@ export class ReactNativeAnalytics {
       this.diagnostic("bad params");
       return;
     }
+    let params: Record<string, ParamValue> | undefined;
+    try {
+      params = options?.params === undefined ? undefined : { ...options.params };
+    } catch {
+      this.diagnostic("bad params");
+      return;
+    }
+    if (!isValidParams(params)) {
+      this.diagnostic("bad params");
+      return;
+    }
     if (type === "value" && (value === undefined || !isValidNumber(value))) {
       this.diagnostic("bad value");
       return;
@@ -578,13 +714,13 @@ export class ReactNativeAnalytics {
             ts,
             value: value!,
             ...(unit === undefined ? {} : { unit }),
-            ...(options?.params === undefined ? {} : { params: { ...options.params } }),
+            ...(params === undefined ? {} : { params }),
           }
         : {
             type,
             name,
             ts,
-            ...(options?.params === undefined ? {} : { params: { ...options.params } }),
+            ...(params === undefined ? {} : { params }),
           };
     this.pushEvent(event);
     this.beginSessionIfNeeded();

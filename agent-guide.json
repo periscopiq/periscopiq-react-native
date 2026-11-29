@@ -32,7 +32,7 @@
       ["deviceClass", "Required. Coarse schema value such as `phone` or `tablet`."],
       [
         "locale",
-        "Required. BCP 47 locale supplied by app configuration or an approved platform API."
+        "Optional. The SDK includes the device locale's language and alpha-2 region when available; otherwise it omits locale."
       ],
       ["endpoint", "Override for the HTTPS ingest endpoint; normally omitted."],
       ["environment", "`production` (default), `testflight` or `debug`."],
@@ -44,7 +44,8 @@
     "notes": [
       "Never invent an app ID or ingest key; read them from the app's build-time configuration.",
       "Call `configure` once at application start and connect the returned client to `AppState`.",
-      "The React Native SDK supports Zero-ID only and does not read or persist device identifiers."
+      "The React Native SDK supports Zero-ID only and does not read or persist device identifiers.",
+      "The SDK never reads or sends IP-derived data. If device locale has no alpha-2 region, locale is omitted so the service can use Cloudflare `cf.country`."
     ]
   },
   "methods": [

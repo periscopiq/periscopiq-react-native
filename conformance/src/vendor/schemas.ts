@@ -552,7 +552,8 @@ export const contextSchema = z.strictObject({
   appVersion: z.string().regex(SEMVER_REGEX, { message: "appVersion must be a semver string" }),
   locale: z
     .string()
-    .regex(LOCALE_REGEX, { message: "locale must be a BCP 47 language or language-region tag" }),
+    .regex(LOCALE_REGEX, { message: "locale must be a BCP 47 language or language-region tag" })
+    .optional(),
 });
 
 export type ContextV1 = z.infer<typeof contextSchema>;

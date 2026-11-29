@@ -52,7 +52,7 @@ Options:
 | `platform`             | Required. `ios` or `android`; provide the app's actual target platform.                          |
 | `osMajor`              | Required. Coarse operating-system major version, not a device model or raw version.              |
 | `deviceClass`          | Required. Coarse schema value such as `phone` or `tablet`.                                       |
-| `locale`               | Required. BCP 47 locale supplied by app configuration or an approved platform API.               |
+| `locale`               | Optional. The SDK includes device locale language and alpha-2 region when available; otherwise omitted. |
 | `endpoint`             | Override for the HTTPS ingest endpoint; normally omitted.                                        |
 | `environment`          | `production` (default), `testflight` or `debug`.                                                 |
 | `batchSize`            | Integer 1–100.                                                                                   |
@@ -127,10 +127,10 @@ schema constants in `packages/schemas` are authoritative:
   value (for example `value("app.launch_time", durationSeconds, { unit: "s" })`). The dashboard
   displays bucketed milliseconds, and does not receive or retain the raw duration.
 - `ts`: unix seconds (integer ≥ 0); a multiple of 60 in `zero_id` mode.
-- Context (`platform`, `osMajor`, `deviceClass`, `appVersion`, `locale`) MUST be supplied by the
-  SDK per the platform it runs on; the SDK MUST NOT fabricate or guess these. The server platform
-  uses `osMajor: 0`, `deviceClass: "other"` and `locale: "und"` as explicit unavailable-value
-  sentinels unless the integrator supplies coarse, non-identifying context.
+- Context (`platform`, `osMajor`, `deviceClass`, `appVersion`) MUST be supplied by the SDK per the
+  platform it runs on; the SDK MUST NOT fabricate or guess these. Locale is included only when the
+  device locale provides a language and alpha-2 region; otherwise the field is omitted so the
+  server can use Cloudflare `cf.country`. The SDK never reads or sends IP-derived data.
 - Any object or field not listed in the field table MUST be rejected at `configure` / API-call
   time (no silently-dropped unknown keys).
 

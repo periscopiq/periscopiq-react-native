@@ -7,23 +7,24 @@ const forbiddenPatterns = [
   ["localStorage", /\blocalStorage\b/i],
   ["sessionStorage", /\bsessionStorage\b/i],
   ["indexedDB", /\bindexedDB\b/i],
-  ["document.cookie", /\bdocument\s*\.\s*cookie\b/i],
-  ["AsyncStorage", /\bAsyncStorage\b/i],
+  ["cookies", /\b(?:document\s*\.\s*cookie|cookieStore|CookieManager)\b/i],
+  ["AsyncStorage", /\bAsyncStorage\b|@react-native-async-storage\/async-storage/i],
   ["SharedPreferences", /\bSharedPreferences\b/i],
   ["UserDefaults", /\bUserDefaults\b/i],
   ["MMKV", /\bMMKV\b/i],
   ["Keychain", /\bKeychain\b/i],
   ["SecureStore", /\bSecureStore\b/i],
-  ["CookieManager", /\bCookieManager\b/i],
+  ["FileSystem", /\b(?:FileSystem|expo-file-system|react-native-fs)\b/i],
+  ["filesystem APIs", /\b(?:readFile|writeFile|unlink|mkdir|openSync|writeFileSync|readFileSync)\s*\(/i],
+  ["SQLite", /\b(?:expo-sqlite|react-native-sqlite-storage|openDatabase)\b/i],
   ["identifierForVendor", /\bidentifierForVendor\b/i],
   ["advertisingIdentifier", /\badvertisingIdentifier\b/i],
   ["identifierForAdvertising", /\bidentifierForAdvertising\b/i],
   ["ANDROID_ID", /\bANDROID_ID\b/i],
-  ["getDeviceId", /\bgetDeviceId\b/i],
-  ["getUniqueId", /\bgetUniqueId\b/i],
-  ["getAdvertisingId", /\bgetAdvertisingId\b/i],
-  ["IDFA", /\bIDFA\b/i],
-  ["GAID", /\bGAID\b/i],
+  ["device identifiers", /\b(?:getDeviceId|getUniqueId|getAndroidId|getSerialNumber|getMacAddress)\b/i],
+  ["advertising identifiers", /\b(?:getAdvertisingId|IDFA|IDFV|GAID)\b/i],
+  ["fingerprinting", /\b(?:fingerprint|deviceFingerprint)\b/i],
+  ["IP-derived data", /\b(?:getIpAddress|ipAddress|remoteAddress|ipify|CF-Connecting-IP|X-Forwarded-For)\b/i],
 ];
 
 function findForbiddenUsage(source) {
@@ -32,8 +33,45 @@ function findForbiddenUsage(source) {
     .map(([name]) => name);
 }
 
-if (!findForbiddenUsage("const storage = AsyncStorage;").includes("AsyncStorage")) {
-  throw new Error("Persistence scan self-check failed to detect planted AsyncStorage usage");
+const selfCheckFixtures = [
+  "localStorage.getItem('state')",
+  "sessionStorage.setItem('state', value)",
+  "indexedDB.open('state')",
+  "document.cookie",
+  "AsyncStorage.getItem('state')",
+  "SharedPreferences",
+  "UserDefaults.standard",
+  "MMKV",
+  "Keychain",
+  "SecureStore",
+  "FileSystem.writeAsStringAsync",
+  "writeFileSync('state', value)",
+  "openDatabase('state')",
+  "identifierForVendor",
+  "advertisingIdentifier",
+  "identifierForAdvertising",
+  "ANDROID_ID",
+  "getDeviceId()",
+  "getUniqueId()",
+  "getAndroidId()",
+  "getSerialNumber()",
+  "getMacAddress()",
+  "getAdvertisingId()",
+  "IDFA",
+  "IDFV",
+  "GAID",
+  "deviceFingerprint",
+  "getIpAddress()",
+  "ipAddress",
+  "remoteAddress",
+  "https://api.ipify.org",
+  "CF-Connecting-IP",
+  "X-Forwarded-For",
+];
+for (const fixture of selfCheckFixtures) {
+  if (findForbiddenUsage(fixture).length === 0) {
+    throw new Error(`Persistence scan self-check failed to detect planted usage: ${fixture}`);
+  }
 }
 
 function isProductionSource(path) {

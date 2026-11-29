@@ -92,6 +92,18 @@ describe.each(platforms)("React Native %s conformance", (platform) => {
     }
   });
 
+  it("coalesces concurrent flush calls without sending duplicate batches", async () => {
+    driver.initialize(server);
+    driver.record("concurrent_flush");
+    const first = driver.flush();
+    const second = driver.flush();
+
+    await Promise.all([first, second]);
+
+    expect(server.requests).toHaveLength(1);
+    assertConformantRequests(server.requests);
+  });
+
   it("retries 429 with Retry-After and preserves the same batch identity", async () => {
     const scenario = getScenario("retry-429");
     const expectedAttempts = scenario.expectedAttempts ?? 2;
@@ -416,6 +428,52 @@ describe.each(platforms)("React Native %s conformance", (platform) => {
     };
     expect(payload.context.locale).toBe("zh-CN");
     assertConformantRequests(server.requests);
+  });
+
+  it("omits locale when the device locale has no region", async () => {
+    vi.stubGlobal("Intl", {
+      DateTimeFormat: () => ({ resolvedOptions: () => ({ locale: "en" }) }),
+    });
+    const client = configure({
+      appId: "app_test000000000000000000000000",
+      ingestKey: "pq_ing_production_123456789012345678901234",
+      appVersion: "1.2.3",
+      platform,
+      osMajor: 17,
+      deviceClass: "phone",
+      automaticEvents: { launch: false, foreground: false },
+      transport: ({ url, init }) => server.fetch(url, init),
+    });
+    client.view("page.locale");
+    await client.flush();
+    client.close();
+
+    const payload = JSON.parse(server.requests[0]!.body) as {
+      context: Record<string, unknown>;
+    };
+    expect(payload.context).not.toHaveProperty("locale");
+    assertConformantRequests(server.requests);
+  });
+
+  it("stops collecting and clears pending events on close", async () => {
+    const client = configure({
+      appId: "app_test000000000000000000000000",
+      ingestKey: "pq_ing_production_123456789012345678901234",
+      appVersion: "1.2.3",
+      platform,
+      osMajor: 17,
+      deviceClass: "phone",
+      locale: "en-US",
+      batchSize: 100,
+      automaticEvents: { launch: false, foreground: false },
+      transport: ({ url, init }) => server.fetch(url, init),
+    });
+    client.view("page.before_close");
+    client.close();
+    client.event("page.after_close");
+    await client.flush();
+
+    expect(server.requests).toHaveLength(0);
   });
 
   it("does not read or write persistent browser storage in Zero-ID mode", async () => {
