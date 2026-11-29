@@ -71,7 +71,7 @@ export type ReactNativeOptions = {
   platform: Platform;
   osMajor: number;
   deviceClass: DeviceClass;
-  locale: string;
+  locale?: string;
   endpoint?: string;
   environment?: Environment;
   batchSize?: number;
@@ -117,7 +117,6 @@ type AppStateSource = {
 const APP_ID = /^app_[A-Za-z0-9_-]{8,64}$/;
 const APP_VERSION =
   /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)(?:-[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?(?:\+[0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*)?$/;
-const LOCALE = /^[a-z]{2,3}(?:-[A-Za-z]{2,4}){0,3}$/;
 const ALLOWED_OPTIONS = new Set([
   "appId",
   "ingestKey",
@@ -140,6 +139,82 @@ const ALLOWED_OPTIONS = new Set([
 const INFO_VALUE = /^[a-z0-9][a-z0-9_.-]{0,31}$/;
 const UNIT = /^[a-z][a-z0-9_]{0,15}$/;
 
+function normalizeLocale(value: unknown): string {
+  if (typeof value !== "string") return "und";
+  const [language, ...subtags] = value.replace(/_/g, "-").split("-");
+  if (
+    language === undefined ||
+    !/^[a-z]{2,3}$/i.test(language) ||
+    subtags.some((subtag) => !/^[a-z0-9]{1,8}$/i.test(subtag))
+  ) {
+    return "und";
+  }
+  const extensionIndex = subtags.findIndex((subtag) => subtag.length === 1);
+  const region = subtags
+    .slice(0, extensionIndex === -1 ? undefined : extensionIndex)
+    .find((subtag) => /^[a-z]{2}$/i.test(subtag));
+  return region === undefined
+    ? language.toLowerCase()
+    : `${language.toLowerCase()}-${region.toUpperCase()}`;
+}
+
+function nativeLocaleCandidates(): unknown[] {
+  const nativeRequire = (
+    globalThis as typeof globalThis & {
+      require?: (moduleName: string) => unknown;
+    }
+  ).require;
+  if (typeof nativeRequire !== "function") return [];
+
+  type ReactNativeLocaleModule = {
+    I18nManager?: { localeIdentifier?: unknown };
+    NativeModules?: {
+      SettingsManager?: {
+        settings?: { AppleLocale?: unknown; AppleLanguages?: unknown };
+      };
+    };
+  };
+  let reactNative: ReactNativeLocaleModule;
+  try {
+    reactNative = nativeRequire("react-native") as ReactNativeLocaleModule;
+  } catch {
+    return [];
+  }
+
+  const settings = reactNative.NativeModules?.SettingsManager?.settings;
+  const appleLanguages = settings?.AppleLanguages;
+  return [
+    reactNative.I18nManager?.localeIdentifier,
+    settings?.AppleLocale,
+    Array.isArray(appleLanguages) ? appleLanguages[0] : undefined,
+  ];
+}
+
+function deviceLocale(): string {
+  let intlLocale: unknown;
+  try {
+    intlLocale =
+      typeof Intl === "undefined"
+        ? undefined
+        : Intl.DateTimeFormat().resolvedOptions().locale;
+  } catch {
+    intlLocale = undefined;
+  }
+
+  let languageOnly: string | undefined;
+  for (const candidate of [intlLocale]) {
+    const locale = normalizeLocale(candidate);
+    if (locale.includes("-")) return locale;
+    if (locale !== "und" && languageOnly === undefined) languageOnly = locale;
+  }
+  for (const candidate of nativeLocaleCandidates()) {
+    const locale = normalizeLocale(candidate);
+    if (locale.includes("-")) return locale;
+    if (locale !== "und" && languageOnly === undefined) languageOnly = locale;
+  }
+  return languageOnly ?? "und";
+}
+
 function assertOptions(options: ReactNativeOptions): ActiveOptions {
   if (options === null || typeof options !== "object" || Array.isArray(options)) {
     throw new TypeError("invalid configure options");
@@ -156,7 +231,6 @@ function assertOptions(options: ReactNativeOptions): ActiveOptions {
   if (!["phone", "tablet", "desktop", "tv", "watch", "headset"].includes(options.deviceClass)) {
     throw new TypeError("invalid deviceClass");
   }
-  if (!LOCALE.test(options.locale)) throw new TypeError("invalid locale");
   if (typeof options.ingestKey !== "string" || options.ingestKey.length === 0) {
     throw new TypeError("ingestKey required");
   }
@@ -203,6 +277,7 @@ function assertOptions(options: ReactNativeOptions): ActiveOptions {
   }
   return {
     ...options,
+    locale: options.locale === undefined ? deviceLocale() : normalizeLocale(options.locale),
     endpoint,
     environment: options.environment ?? "production",
     batchSize,

@@ -393,6 +393,31 @@ describe.each(platforms)("React Native %s conformance", (platform) => {
     assertConformantRequests(server.requests);
   });
 
+  it("normalizes the device locale into the conformance payload", async () => {
+    vi.stubGlobal("Intl", {
+      DateTimeFormat: () => ({ resolvedOptions: () => ({ locale: "zh-Hans-CN" }) }),
+    });
+    const client = configure({
+      appId: "app_test000000000000000000000000",
+      ingestKey: "pq_ing_production_123456789012345678901234",
+      appVersion: "1.2.3",
+      platform,
+      osMajor: 17,
+      deviceClass: "phone",
+      automaticEvents: { launch: false, foreground: false },
+      transport: ({ url, init }) => server.fetch(url, init),
+    });
+    client.view("page.locale");
+    await client.flush();
+    client.close();
+
+    const payload = JSON.parse(server.requests[0]!.body) as {
+      context: { locale: string };
+    };
+    expect(payload.context.locale).toBe("zh-CN");
+    assertConformantRequests(server.requests);
+  });
+
   it("does not read or write persistent browser storage in Zero-ID mode", async () => {
     const reads = vi.fn();
     const writes = vi.fn();
