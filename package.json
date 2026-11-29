@@ -1,0 +1,57 @@
+{
+  "name": "@periscopiq/react-native",
+  "version": "0.1.0",
+  "private": false,
+  "license": "MIT",
+  "type": "module",
+  "description": "Privacy-first React Native SDK for PeriscopIQ.",
+  "homepage": "https://github.com/periscopiq/periscopiq-react-native#readme",
+  "bugs": {
+    "url": "https://github.com/periscopiq/periscopiq-react-native/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/periscopiq/periscopiq-react-native.git"
+  },
+  "files": [
+    "dist",
+    "LICENSE",
+    "README.md",
+    "AGENTS.md",
+    "llms.txt"
+  ],
+  "main": "./dist/index.js",
+  "types": "./dist/index.d.ts",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "import": "./dist/index.js"
+    }
+  },
+  "publishConfig": {
+    "access": "public",
+    "provenance": true
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "scripts": {
+    "build": "node build.mjs",
+    "typecheck": "tsc -p tsconfig.json",
+    "lint": "eslint .",
+    "test": "node scripts/check-no-persistence.mjs && vitest run",
+    "check": "npm run lint && npm run typecheck && npm test && npm run build"
+  },
+  "peerDependencies": {
+    "react-native": ">=0.76"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "esbuild": "0.28.2",
+    "eslint": "10.15.0",
+    "typescript": "5.9.3",
+    "typescript-eslint": "8.74.0",
+    "vitest": "4.1.12",
+    "zod": "4.6.7"
+  }
+}
